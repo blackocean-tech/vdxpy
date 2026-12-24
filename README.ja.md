@@ -1,19 +1,17 @@
 # vdxpy
 
-**[VDXP](https://github.com/blackocean-tech/vdxp)（Visual Data eXchange Protocol）の Python 実装 — HDMI 経由の単方向ファイル転送**
+**[VDXP](https://github.com/blackocean-tech/vdxp)（Visual Data eXchange Protocol）の Python 実装 — ファイルを HDMI の映像信号として一方向に送る**
 
-[![Throughput](https://img.shields.io/badge/max_throughput-15.1_MB%2Fs-00ff88?style=flat-square)]()
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![SHA256](https://img.shields.io/badge/integrity-SHA256_verified-brightgreen?style=flat-square)]()
 
-vdxpy はファイルを画面上の視覚的セルパターンとして符号化し、HDMI + USB キャプチャデバイスでキャプチャして受信側でデコードします。ネットワーク接続不要。USB ドライブ不要。すべての転送は SHA256 検証済み。
+vdxpy はファイルを画面上の視覚的セルパターンとして符号化し、HDMI + USB キャプチャデバイスでキャプチャして受信側でデコードします。ネットワーク接続も USB ドライブも使いません。転送のたびに SHA-256 を比べて結果を確認してください。
 
 ![VDXP 概要](vdxp.png)
 
 ```
 [送信PC] → 画面にセルパターン表示 → HDMI 出力 →
   → [USB キャプチャデバイス] → USB →
-  [受信PC] → デコード → ファイル復元 (SHA256 一致 ✓)
+  [受信PC] → デコード → ファイル復元 → SHA-256 を比較
 ```
 
 ---
@@ -34,19 +32,32 @@ pip install -r requirements.txt
 
 ### ファイル送信
 
+送信 PC の HDMI 出力をキャプチャデバイスにつなぎ、画面の表示を「拡張」にします。
+
 ```bash
-# 送信PC（画面にパターンを表示）
-python src/sender.py --file secret.pdf --profile cvhduvc2
+# 送信PC（ESC を押すまでパターンを繰り返し表示）
+python src/sender.py secret.pdf --profile cvhduvc2 --screen 1 --loop
 
 # 受信PC（USB デバイスでキャプチャ）
-python src/receiver.py --profile cvhduvc2 --output received.pdf
+python src/receiver.py --profile cvhduvc2 --device 0 --output received.pdf
 ```
+
+`--screen` は表示先の画面番号（0 = メイン）、`--device` はキャプチャデバイスの番号です。環境に合わせて変えてください。
 
 ### 検証
 
+受信プログラムはファイル全体を照合しないため、ハッシュを自分で比べてください。一致しない場合や、受信側がフレームの不足を報告した場合は、そのファイルを使わないでください。
+
 ```bash
-sha256sum secret.pdf received.pdf
-# 両方のハッシュが一致 ✓
+# Linux / Git Bash（それぞれの PC で実行）
+sha256sum secret.pdf      # 送信側
+sha256sum received.pdf    # 受信側
+```
+
+```powershell
+# Windows PowerShell（それぞれの PC で実行）
+Get-FileHash -Algorithm SHA256 secret.pdf      # 送信側
+Get-FileHash -Algorithm SHA256 received.pdf    # 受信側
 ```
 
 ---
@@ -69,6 +80,14 @@ vdxpy はデータを画面上の視覚的セルパターンとして符号化�
 
 ---
 
+## 制限事項
+
+- **一方向なのは映像データの流れだけです。** VDXP 自体は、受信側から送信側へ何も送りません。ただし HDMI には DDC や CEC など逆方向の通信が可能な制御信号があり、USB も双方向です。VDXP はこれらを遮断しないため、ハードウェアで強制された一方向の隔離にはなりません。
+- **認証済みのセキュリティ製品ではありません。** 認証を受けたデータダイオードではなく、そのまま置き換えられるものでもありません。分離されたネットワークやシステムの間で使う場合は、組織のセキュリティ規程に従ってください。
+- **ファイル全体の自動照合はありません。** 受信プログラムはハッシュを比較しません。転送のたびに SHA-256 を比べてください。
+
+---
+
 ## 性能
 
 | 構成 | スループット | ハードウェア |
@@ -76,23 +95,26 @@ vdxpy はデータを画面上の視覚的セルパターンとして符号化�
 | Free (MJPEG, 8色, cs8) | ~100 KB/s | CVHDUVC2 または互換 USB2.0 MJPEG キャプチャ |
 | Accelerated Engine 使用時 (YUY2, Y32, cs1) | ~15,000 KB/s | USB3.0 YUY2 デバイス + Accel Engine |
 
-すべてのベンチマークはランダムデータペイロード (5 MB -- 500 MB) で SHA256 検証済み。
+参考値であり、保証値ではありません。どちらも PC 1 台で送信と受信を兼ねて測定しました。無償版は 1.45 MB、Accelerated Engine は 50 MB のファイルを使っています。
 
 ---
 
 ## 独自プロファイルの構築
 
-異なるハードウェアをお持ちの場合、診断ツールで最適化できます:
+異なるハードウェアをお持ちの場合、診断ツールで最適化できます。リポジトリの直下で実行してください:
 
 ```bash
+# Windows PowerShell の場合: $env:PYTHONPATH = "src"
+export PYTHONPATH=src
+
 # デバイスの色マージンと ECC 使用率を測定
-python tools/diagnose.py --profile cvhduvc2 --duration 30
+python tools/diagnose.py --profile cvhduvc2 --device 0 --num-frames 30
 
 # 1フレームをキャプチャして視覚的に確認
-python tools/snap_frame.py --profile cvhduvc2
+python tools/snap_frame.py --profile cvhduvc2 --device 0
 
 # キャプチャデバイスの実際の色分布を調査
-python tools/probe_colors.py --profile cvhduvc2
+python tools/probe_colors.py --profile cvhduvc2 --device 0
 ```
 
 詳細はチューニングガイド（Accelerated Engine に付属）を参照してください。
@@ -109,22 +131,26 @@ python tools/probe_colors.py --profile cvhduvc2
 | TGXf | ~4 KB/s | 無料 | QR コードストリーム |
 | 光ファイバデータダイオード | 1--100 Gbps | $5,000--$100,000+ | 専用ハードウェア |
 
+vdxpy の値は上記の参考値です。データダイオードは一方向の転送をハードウェアで強制しますが、vdxpy は強制しないため、同等ではありません。[制限事項](#制限事項)を参照してください。
+
 ---
 
 ## ユースケース
 
-- **防衛・官公庁** — 隔離されたネットワークセグメント間のデータ転送
-- **産業制御 (OT/ICS)** — エアギャップネットワークからの SCADA データエクスポート
-- **金融** — 規制ネットワーク境界を越えたデータ移動
+- **工場・検査設備** — ネットワークにつないでいない PC から、ログや計測データを取り出す
+- **実験設備** — USB ドライブを使わずに計測結果を写す
+- **評価** — 汎用の機材で一方向のファイル転送を試す
+
+取り扱う権限のあるデータとシステムにだけ使ってください。
 
 ---
 
 ## Accelerated Engine
 
-オプションの Accelerated Engine により、USB3.0 YUY2 ハードウェアとの組み合わせで最大約 150 倍のスループット向上を実現:
+オプションの Accelerated Engine により、USB3.0 YUY2 ハードウェアとの組み合わせで、当方の測定では無償版の約 150 倍のスループットになりました:
 
 - カスタム Cython Reed-Solomon デコーダ（Berlekamp-Massey + Chien + Forney）
-- OpenMP 並列ブロックデコード（標準 RS 比最大 90.5 倍高速）
+- OpenMP 並列ブロックデコード（当方の復号ベンチマークで creedsolo 比最大 90.5 倍）
 - ゼロコピーメモリアクセスによる最適化セルサンプリング
 
 Accelerated Engine は動作確認済み USB キャプチャデバイスとのセットで国内向けに有償提供可能です。
@@ -142,6 +168,3 @@ Accelerated Engine は動作確認済み USB キャプチャデバイスとの�
 
 MIT License. 詳細は [LICENSE](LICENSE) を参照。
 
----
-
-*すべてのベンチマークは SHA256 検証済みのランダムデータで実施。出力ハッシュが入力ハッシュと完全に一致しない限り、転送成功とは報告されません。*

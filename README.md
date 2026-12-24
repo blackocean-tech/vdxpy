@@ -1,19 +1,17 @@
 # vdxpy
 
-**Python implementation of [VDXP](https://github.com/blackocean-tech/vdxp) (Visual Data eXchange Protocol) — unidirectional file transfer over HDMI.**
+**Python implementation of [VDXP](https://github.com/blackocean-tech/vdxp) (Visual Data eXchange Protocol) — sends files one way as an HDMI video signal.**
 
-[![Throughput](https://img.shields.io/badge/max_throughput-15.1_MB%2Fs-00ff88?style=flat-square)]()
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![SHA256](https://img.shields.io/badge/integrity-SHA256_verified-brightgreen?style=flat-square)]()
 
-vdxpy encodes files as visual cell patterns on screen, captures them via HDMI + USB capture device, and decodes them on the receiving side. No network connection. No USB drives. Every transfer is SHA256-verified.
+vdxpy encodes files as visual cell patterns on screen, captures them via HDMI + USB capture device, and decodes them on the receiving side. No network connection or USB drive is needed. Compare SHA-256 values after each transfer to confirm the result.
 
 ![VDXP Overview](vdxp.png)
 
 ```
 [Sender PC] → Screen displays cell pattern → HDMI output →
   → [USB Capture Device] → USB →
-  [Receiver PC] → Decode → File restored (SHA256 match ✓)
+  [Receiver PC] → Decode → File restored → Compare SHA-256
 ```
 
 ---
@@ -34,19 +32,32 @@ pip install -r requirements.txt
 
 ### Send a file
 
+Connect the sender's HDMI output to the capture device, and set the display mode to "Extend".
+
 ```bash
-# On sender PC (displays pattern on screen)
-python src/sender.py --file secret.pdf --profile cvhduvc2
+# On sender PC (repeats the pattern until you press ESC)
+python src/sender.py secret.pdf --profile cvhduvc2 --screen 1 --loop
 
 # On receiver PC (captures via USB device)
-python src/receiver.py --profile cvhduvc2 --output received.pdf
+python src/receiver.py --profile cvhduvc2 --device 0 --output received.pdf
 ```
+
+`--screen` is the display number (0 = primary) and `--device` is the capture device number. Change them to match your PC.
 
 ### Verify
 
+The receiver does not check the whole file, so compare the hashes yourself. Do not use the file if they differ or if the receiver reports missing frames.
+
 ```bash
-sha256sum secret.pdf received.pdf
-# Both hashes match ✓
+# Linux / Git Bash: run on each PC
+sha256sum secret.pdf      # sender
+sha256sum received.pdf    # receiver
+```
+
+```powershell
+# Windows PowerShell: run on each PC
+Get-FileHash -Algorithm SHA256 secret.pdf      # sender
+Get-FileHash -Algorithm SHA256 received.pdf    # receiver
 ```
 
 ---
@@ -69,6 +80,14 @@ vdxpy encodes data as visual cell patterns displayed on screen:
 
 ---
 
+## Limitations
+
+- **Only the video data flows one way.** VDXP itself sends nothing from the receiver back to the sender. HDMI, however, also carries control signals such as DDC and CEC that allow communication in the other direction, and USB is bidirectional. VDXP does not block them, so this setup does not provide hardware-enforced one-way isolation.
+- **Not a certified security product.** VDXP is not a certified data diode and is not a drop-in replacement for one. If you connect separated networks or systems, follow your organization's security policy.
+- **No automatic end-to-end check.** The receiver does not compare file hashes. Compare SHA-256 values yourself after each transfer.
+
+---
+
 ## Performance
 
 | Configuration | Throughput | Hardware |
@@ -76,23 +95,26 @@ vdxpy encodes data as visual cell patterns displayed on screen:
 | Free (MJPEG, 8-color, cs8) | ~100 KB/s | CVHDUVC2 or compatible USB2.0 MJPEG capture |
 | With Accelerated Engine (YUY2, Y32, cs1) | ~15,000 KB/s | USB3.0 YUY2 device + Accel Engine |
 
-All benchmarks SHA256-verified with random data payloads (5 MB -- 500 MB).
+These are reference values, not guaranteed. Both were measured with a single PC acting as sender and receiver, using a 1.45 MB file for the free version and a 50 MB file for the Accelerated Engine.
 
 ---
 
 ## Build Your Own Profile
 
-Have different hardware? Use the diagnostic tools to optimize:
+Have different hardware? Use the diagnostic tools to optimize. Run them from the repository root:
 
 ```bash
+# Windows PowerShell: $env:PYTHONPATH = "src"
+export PYTHONPATH=src
+
 # Measure color margins and ECC utilization on your device
-python tools/diagnose.py --profile cvhduvc2 --duration 30
+python tools/diagnose.py --profile cvhduvc2 --device 0 --num-frames 30
 
 # Capture a single frame for visual inspection
-python tools/snap_frame.py --profile cvhduvc2
+python tools/snap_frame.py --profile cvhduvc2 --device 0
 
 # Probe actual color distribution from your capture device
-python tools/probe_colors.py --profile cvhduvc2
+python tools/probe_colors.py --profile cvhduvc2 --device 0
 ```
 
 See the Tuning Guide (included with Accelerated Engine) for detailed optimization instructions.
@@ -109,22 +131,26 @@ See the Tuning Guide (included with Accelerated Engine) for detailed optimizatio
 | TGXf | ~4 KB/s | Free | QR-code stream |
 | Fiber optic data diode | 1--100 Gbps | $5,000--$100,000+ | Dedicated hardware |
 
+The vdxpy figures are the reference values above. Data diodes enforce one-way transfer in hardware and vdxpy does not, so the two are not equivalent. See [Limitations](#limitations).
+
 ---
 
 ## Use Cases
 
-- **Defense / Government** — Transfer data across isolated network segments
-- **Industrial Control (OT/ICS)** — Export SCADA data from air-gapped networks
-- **Financial** — Move data across regulatory network boundaries
+- **Factory and inspection equipment** — Export logs or measurement data from a PC that is not on a network
+- **Lab equipment** — Copy measurement results without a USB drive
+- **Evaluation** — Try one-way file transfer with general-purpose hardware
+
+Use it only for data and systems you are authorized to handle.
 
 ---
 
 ## Accelerated Engine
 
-The optional Accelerated Engine achieves up to ~150x higher throughput (with USB3.0 YUY2 hardware) through:
+The optional Accelerated Engine reached about 150x the throughput of the free version in our measurements (with USB3.0 YUY2 hardware) through:
 
 - Custom Cython Reed-Solomon decoder (Berlekamp-Massey + Chien + Forney)
-- OpenMP parallel block decoding (up to 90.5x faster than standard RS)
+- OpenMP parallel block decoding (up to 90.5x faster than creedsolo in our decoding benchmark)
 - Optimized cell sampling with zero-copy memory access
 
 The Accelerated Engine is available for purchase bundled with a verified USB capture device (Japan only).
@@ -142,6 +168,3 @@ Bug reports and feature requests are welcome via [Issues](https://github.com/bla
 
 MIT License. See [LICENSE](LICENSE) for details.
 
----
-
-*All benchmarks performed with SHA256-verified random data. No transfer is reported as successful unless the output hash matches the input hash exactly.*
